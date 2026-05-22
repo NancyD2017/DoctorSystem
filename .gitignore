@@ -1,0 +1,36 @@
+# Данные (слишком большие для GitHub)
+imports/Обучающая_выборка.csv
+imports/Тестовая_выборка.csv
+controller/parser/model_v8.pkl
+controller/parser/result.csv
+imports/classificators/result_rm.csv
+imports/result.csv
+imports/submission.csv
+imports/model.pkl
+imports/model_v3.pkl
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# VPN и чувствительные данные
+*.ovpn
