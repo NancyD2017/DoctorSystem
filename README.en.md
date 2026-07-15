@@ -1,10 +1,130 @@
-# DoctorSystem — Medical Contraindication Prediction System
+> Predicting occupational health contraindications from clinical exam records using ensemble ML + LLM refinement.
 
-## Overview
+![Hackathon](https://img.shields.io/badge/Built%20at-DataHackDay%20Hackathon-blue?style=flat-square)
+![Award](https://img.shields.io/badge/🏆%20Award-Audience%20Choice%20Prize-gold?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)
+![ML](https://img.shields.io/badge/ML-scikit--learn%20%7C%20LightGBM-orange?style=flat-square)
+![LLM](https://img.shields.io/badge/LLM-Ollama%20qwen3:8b-purple?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
-This project was developed for the **DataHackDay** hackathon and implements a system for predicting medical contraindications for workers exposed to harmful occupational factors, in compliance with the Russian Ministry of Health Order No. 29n (dated January 28, 2021).
+---
 
-The system analyzes occupational health examination data — including specialist conclusions, ICD-10 codes, health groups, and assigned harmful factors — to predict whether a worker has contraindications to specific hazardous work conditions. The prediction uses an ensemble of machine learning models (GradientBoosting, RandomForest, LogisticRegression, LightGBM) combined with rule-based scoring, target encoding, and TF-IDF text features.
+## Problem Statement
+
+In Russia, over 30 million workers are exposed to certified occupational hazards — chemicals, noise, vibration, and biological agents. Under Ministry of Health Order No. 29n (2021), employers must conduct regular medical examinations to determine whether a worker is cleared for their role. A single examination produces dozens of specialist conclusions in free text, ICD-10 codes, and structured health group data. Reviewing all of this manually to reach a binary contraindication decision is error-prone and time-consuming — often done inconsistently across clinics.
+
+**DoctorSystem automates this decision**: given a worker's full exam record, the system predicts whether they have contraindications to their assigned hazardous factors and, if so, which specific ones.
+
+---
+
+## Solution
+
+The system combines three complementary signals:
+
+1. **Rule-based scoring** — hard and soft keyword indicators extracted from free-text specialist conclusions (e.g., flagged diagnoses, phrases indicating impaired function)
+2. **Ensemble ML** — four classifiers (GradientBoosting, RandomForest, LogisticRegression, LightGBM) trained on structured features: health group statistics, ICD-10 one-hot encoding, TF-IDF of medical text, target encoding, and patient history
+3. **LLM refinement** — when the ensemble is uncertain (probability near the decision threshold), the qwen3:8b model via Ollama re-reads the exam and resolves the ambiguity
+
+This hybrid approach handles both clear-cut cases (rule triggers) and borderline ones (LLM arbitration), reducing the cost of false negatives in a safety-critical context.
+
+---
+
+## Tech Stack
+
+| Technology | Role |
+|---|---|
+| Python 3.11 | Core language |
+| scikit-learn | GradientBoosting, RandomForest, LogisticRegression, TF-IDF, target encoding |
+| LightGBM | 4th ensemble member; improves recall on imbalanced data |
+| Dash (Plotly) | Interactive web UI for medical reviewers |
+| Ollama + qwen3:8b | Local LLM for uncertain-case refinement — no data sent to external APIs |
+| pandas / numpy | Feature engineering pipeline |
+| ICD-10 / MKB-10 | Clinical coding standard used for risk categorization |
+
+---
+
+## How It Works
+
+**Training pipeline:**
+```python
+from controller.parser.contraindication_predictor import PredictorService
+
+svc = PredictorService()
+svc.train_build_dicts('train.csv', 'test.csv')   # Build encoding dictionaries
+svc.train_build_features()                         # Engineer all features
+svc.train_fit_models()                             # Fit ensemble with threshold optimization
+svc.add_lgbm_model()                               # add LightGBM
+svc.evaluate()                                     # Print metrics
+svc.save('model.pkl')
+```
+
+**Inference:**
+```python
+# Standard ensemble prediction
+svc.predict_and_save('test.csv', 'result.csv')
+
+# With LLM refinement for uncertain cases (requires Ollama + qwen3:8b locally)
+svc.predict_and_save_with_ollama('test.csv', 'result.csv')
+```
+
+**Web UI:**
+```bash
+python main.py  # Launches Dash app at localhost:8050
+```
+
+The web interface supports:
+- **Mass Approval Mode** — select multiple employees, approve/reject, generate PDF reports in bulk
+- **Detailed View Mode** — individual employee data, specialist conclusions, exam results
+- **PDF Export** — formatted medical examination reports
+
+**Prediction output per exam:**
+```python
+# Each result contains:
+# - has_contraindications (bool)
+# - probability (float)
+# - risk_level ('low', 'medium', 'high')
+# - top_contraindication_reason
+```
+
+---
+
+## Feature Engineering
+
+The system constructs a rich feature set from raw exam data:
+
+- **Health group statistics** — max, min, mean, std, and counts by group across all specialists in the exam
+- **ICD-10 encoding** — one-hot encoding of diagnosis codes + rule-based risk categorization
+- **TF-IDF vectorization** — word-level and character n-gram features from free-text specialist conclusions
+- **Target encoding** — for health groups, harmful factors, and ICD codes (leave-one-out to prevent leakage)
+- **Patient history features** — leave-one-out encoding of prior exam outcomes
+- **Keyword rule scoring** — hard indicators (definitive contraindication language) and soft indicators (suggestive language) extracted via domain-specific keyword lists
+
+---
+
+## Input / Output Format
+
+### Input (`train.csv` / `test.csv`)
+
+| Column | Description |
+|---|---|
+| `exam_row_id` | Unique exam row identifier |
+| `medical_exam_id` | Medical exam identifier |
+| `patient_id` | Patient identifier |
+| `consultation_date` | Examination date/time |
+| `assigned_harmful_factors` | Hazardous factor codes (semicolon-separated) |
+| `specialist_conclusions` | JSON array of specialist conclusions (free text + ICD codes + health group) |
+| `has_contraindications` | Target label: True if contraindications found (train split only) |
+| `contraindicated_factors` | Specific contraindicated factors (train split only) |
+
+### Output
+
+```csv
+exam_row_id,has_contraindications
+1014653918,True
+1014644548,False
+```
+
+---
 
 ## Project Structure
 
@@ -18,136 +138,73 @@ DoctorSystem/
 │   └── application_debug.ipynb      # UI debugging notebook
 ├── controller/
 │   ├── parser/
-│   │   ├── contraindication_predictor.py  # Advanced PredictorService v8
+│   │   ├── contraindication_predictor.py  # Core PredictorService (v8)
 │   │   └── parser.ipynb                   # Parser notebook
 │   └── viewParser/
-│       └── examPreview.ipynb              # Exam preview notebook
+│       └── examPreview.ipynb
 ├── model/
 │   └── ViewModels/
-│       ├── Exam.py                  # Exam data model (dataclass)
+│       ├── Exam.py                  # Exam dataclass
 │       ├── Person.py                # Person model with CSV lookup
-│       ├── HarmfullFactorClass.py   # Harmful factor description lookup
-│       └── Test/                    # Test notebooks for models
+│       └── HarmfullFactorClass.py   # Harmful factor description lookup
 ├── imports/
-│   └── classificators/             # Reference data (CSV dictionaries)
-├── .gitignore                       # Git ignore rules
+│   └── classificators/              # Reference CSV dictionaries
+├── .gitignore
 ├── README.md                        # Language selector
 ├── README.en.md                     # This file
 └── README.ru.md                     # Russian documentation
 ```
 
-## Features
-
-- **Binary Classification**: Predicts `has_contraindications` (True/False) for each occupational health exam record
-- **Multi-label Prediction**: Identifies specific contraindicated harmful factors
-- **Ensemble ML Pipeline**: Combines GradientBoosting, RandomForest, LogisticRegression, and optional LightGBM with optimized thresholds
-- **Feature Engineering**:
-  - Health group statistics (max, min, mean, std, counts by group)
-  - ICD-10 code one-hot encoding and risk categorization
-  - Specialist type encoding
-  - Keyword-based rule scoring (hard/soft contraindication indicators)
-  - Target encoding for health groups, factors, and MKB codes
-  - Patient history features (leave-one-out)
-  - TF-IDF vectorization of medical conclusions (word + char n-grams)
-- **Ollama Integration**: Optional LLM-based refinement for uncertain predictions using the qwen3:8b model
-- **Web UI**: Interactive Dash application for reviewing, approving, and generating medical examination reports
+---
 
 ## Installation
 
 ### Requirements
 
 - Python 3.11+
-- pip packages: `numpy`, `pandas`, `scikit-learn`, `scipy`, `dash`, `requests`
-- Optional: `lightgbm` (for improved ensemble), `ollama` (for LLM refinement)
-
-### Setup
+- pip: `numpy`, `pandas`, `scikit-learn`, `scipy`, `dash`, `requests`
+- Optional: `lightgbm`, `ollama`
 
 ```bash
 pip install numpy pandas scikit-learn scipy dash requests
-pip install lightgbm  # optional
+pip install lightgbm  # optional, improves ensemble performance
 ```
 
-## Usage
-
-### Training the Model
-
-```python
-from controller.parser.contraindication_predictor import PredictorService
-
-svc = PredictorService()
-svc.train_build_dicts('train.csv', 'test.csv')
-svc.train_build_features()
-svc.train_fit_models()
-svc.add_lgbm_model()      # optional
-svc.evaluate()
-svc.save('model.pkl')
-```
-
-### Generating Predictions
-
-```python
-# Standard prediction
-svc.predict_and_save('test.csv', 'result.csv')
-
-# With Ollama refinement (requires Ollama with qwen3:8b)
-svc.predict_and_save_with_ollama('test.csv', 'result.csv')
-```
-
-### Running the Web Application
-
+For LLM refinement, install [Ollama](https://ollama.com) and pull the model:
 ```bash
-python main.py
+ollama pull qwen3:8b
 ```
 
-The Dash web interface provides:
-- **Mass Approval Mode**: Select multiple employees, approve/reject, and generate PDF reports in bulk
-- **Detailed View Mode**: View individual employee data, specialist conclusions, and medical exam results
-- **PDF Generation**: Download formatted medical examination reports as HTML/PDF
+---
 
-### Using the PredictorService (Frontend API)
+## 🏆 Results & Award
 
-```python
-from predictor_service import PredictorService
+**Audience Choice Prize — DataHackDay Hackathon**
 
-svc = PredictorService.load('model.pkl')
+Recognized by hackathon participants through open audience vote — selected as the most impactful project by peer teams.
 
-# Predict from CSV string
-results = svc.predict_csv_string(csv_data)
+---
 
-# Predict for a single exam
-result = svc.predict_single(csv_row)
+## Future Improvements
 
-# Each result contains:
-# - exam_row_id, patient_id
-# - has_contraindications (bool)
-# - probability (float)
-# - risk_level ('low', 'medium', 'high')
-# - top_contraindication_reason
-```
+1. **Calibrated confidence scores** — replace raw ensemble probabilities with Platt scaling or isotonic regression for better-calibrated `risk_level` outputs; particularly important when LLM refinement is unavailable
+2. **Structured LLM prompting** — replace free-text LLM output parsing with JSON-mode responses to make the Ollama refinement step deterministic and auditable
+3. **Explainability layer** — add SHAP values for each prediction so medical reviewers can see which features (specific ICD codes, keyword hits, health group patterns) drove the decision; critical for regulatory compliance in clinical tools
 
-## Data Format
+---
 
-### Input (train.csv / test.csv)
+## Team
 
-| Column | Description |
-|--------|-------------|
-| `exam_row_id` | Unique exam row identifier |
-| `medical_exam_id` | Medical exam identifier |
-| `patient_id` | Patient identifier |
-| `consultation_date` | Examination date/time |
-| `assigned_harmful_factors` | Hazardous factor codes (semicolon-separated) |
-| `specialist_conclusions` | JSON array of specialist conclusions |
-| `has_contraindications` | Target: True if contraindications found (train only) |
-| `contraindicated_factors` | Specific contraindicated factors (train only) |
+**Anastasia** — ML pipeline, feature engineering, ensemble modeling  
+*Bachelor's Degree in Computer Science and Computer Engineering · Peter the Great St. Petersburg Polytechnic University*  
+[GitHub](https://github.com/NancyD2017)
 
-### Output (submission)
+**Vasilisa** — feature engineering, Dash web UI, ensemble modeling
+*Bachelor's Degree in Computer Science and Computer Engineering · Peter the Great St. Petersburg Polytechnic University*  
+[GitHub](https://github.com/vasilisazhuk)
 
-```csv
-exam_row_id,has_contraindications
-1014653918,True
-1014644548,False
-```
+---
 
 ## License
 
-This project was developed for the DataHackDay hackathon.
+MIT License.
